@@ -4,9 +4,9 @@ import (
 	"net"
 	"sync/atomic"
 
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/udp"
-	"github.com/quic-go/quic-go/internal/utils"
+	"github.com/demiurgos-hub/quic-go/internal/protocol"
+	"github.com/demiurgos-hub/quic-go/internal/udp"
+	"github.com/demiurgos-hub/quic-go/internal/utils"
 )
 
 // A sendConn allows sending using a simple Write() on a non-connected packet conn.

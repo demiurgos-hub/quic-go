@@ -23,12 +23,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/integrationtests/tools"
-	"github.com/quic-go/quic-go/internal/handshake"
-	"github.com/quic-go/quic-go/qlog"
-	"github.com/quic-go/quic-go/qlogwriter"
-	"github.com/quic-go/quic-go/testutils/events"
+	"github.com/demiurgos-hub/quic-go"
+	"github.com/demiurgos-hub/quic-go/integrationtests/tools"
+	"github.com/demiurgos-hub/quic-go/internal/handshake"
+	"github.com/demiurgos-hub/quic-go/qlog"
+	"github.com/demiurgos-hub/quic-go/qlogwriter"
+	"github.com/demiurgos-hub/quic-go/testutils/events"
 
 	"github.com/stretchr/testify/require"
 )

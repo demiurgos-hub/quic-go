@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/quic-go/quic-go/internal/israce"
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/qerr"
-	"github.com/quic-go/quic-go/quicvarint"
+	"github.com/demiurgos-hub/quic-go/internal/israce"
+	"github.com/demiurgos-hub/quic-go/internal/protocol"
+	"github.com/demiurgos-hub/quic-go/internal/qerr"
+	"github.com/demiurgos-hub/quic-go/quicvarint"
 
 	ossfuzzseeds "github.com/quic-go/go-ossfuzz-seeds"
 

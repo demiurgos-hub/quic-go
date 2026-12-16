@@ -1,8 +1,8 @@
 package quic
 
 import (
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/utils"
+	"github.com/demiurgos-hub/quic-go/internal/protocol"
+	"github.com/demiurgos-hub/quic-go/internal/utils"
 )
 
 func newTestStreamFlowController(id protocol.StreamID) *streamFlowController {

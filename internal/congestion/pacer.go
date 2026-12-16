@@ -4,8 +4,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/quic-go/quic-go/internal/monotime"
-	"github.com/quic-go/quic-go/internal/protocol"
+	"github.com/demiurgos-hub/quic-go/internal/monotime"
+	"github.com/demiurgos-hub/quic-go/internal/protocol"
 )
 
 const maxBurstSizePackets = 10

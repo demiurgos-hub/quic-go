@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/quic-go/quic-go"
-	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/demiurgos-hub/quic-go"
+	"github.com/demiurgos-hub/quic-go/qlogwriter"
 )
 
 const (

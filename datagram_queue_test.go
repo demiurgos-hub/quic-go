@@ -6,11 +6,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/quic-go/quic-go/internal/utils"
-	"github.com/quic-go/quic-go/internal/wire"
-	"github.com/quic-go/quic-go/qlog"
-	"github.com/quic-go/quic-go/qlogwriter"
-	"github.com/quic-go/quic-go/testutils/events"
+	"github.com/demiurgos-hub/quic-go/internal/utils"
+	"github.com/demiurgos-hub/quic-go/internal/wire"
+	"github.com/demiurgos-hub/quic-go/qlog"
+	"github.com/demiurgos-hub/quic-go/qlogwriter"
+	"github.com/demiurgos-hub/quic-go/testutils/events"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

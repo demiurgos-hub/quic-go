@@ -4,13 +4,13 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/quic-go/quic-go/internal/ackhandler"
-	"github.com/quic-go/quic-go/internal/monotime"
-	"github.com/quic-go/quic-go/internal/protocol"
-	"github.com/quic-go/quic-go/internal/utils/minheap"
-	"github.com/quic-go/quic-go/internal/utils/ringbuffer"
-	"github.com/quic-go/quic-go/internal/wire"
-	"github.com/quic-go/quic-go/quicvarint"
+	"github.com/demiurgos-hub/quic-go/internal/ackhandler"
+	"github.com/demiurgos-hub/quic-go/internal/monotime"
+	"github.com/demiurgos-hub/quic-go/internal/protocol"
+	"github.com/demiurgos-hub/quic-go/internal/utils/minheap"
+	"github.com/demiurgos-hub/quic-go/internal/utils/ringbuffer"
+	"github.com/demiurgos-hub/quic-go/internal/wire"
+	"github.com/demiurgos-hub/quic-go/quicvarint"
 )
 
 const (

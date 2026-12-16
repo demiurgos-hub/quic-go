@@ -7,7 +7,7 @@ import (
 	"net"
 	"testing"
 
-	"github.com/quic-go/quic-go/internal/testdata"
+	"github.com/demiurgos-hub/quic-go/internal/testdata"
 
 	"github.com/stretchr/testify/require"
 )
