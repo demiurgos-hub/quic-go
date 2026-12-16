@@ -59,8 +59,7 @@ type OOBCapablePacketConn = udp.OOBCapablePacketConn
 // QUIC demultiplexes connections based on their QUIC Connection IDs, not based on the 4-tuple.
 // This means that a single UDP socket can be used for listening for incoming connections, as well as
 // for dialing an arbitrary number of outgoing connections.
-// A Transport handles a single [net.PacketConn], and offers a range of configuration options
-// compared to the simple helper functions like [Listen] and [Dial] that this package provides.
+// A Transport handles one [net.PacketConn] or a socket group created by [NewServerTransport].
 type Transport struct {
 	// A single [net.PacketConn] can only be handled by one Transport.
 	// Bad things will happen if passed to multiple Transports.
@@ -160,7 +159,8 @@ type Transport struct {
 
 	server *baseServer
 
-	conn udp.Conn
+	conn    udp.Conn
+	sockets *serverSockets
 
 	closeQueue          chan closePacket
 	statelessResetQueue chan receivedPacket
@@ -388,10 +388,16 @@ func (t *Transport) doDial(
 
 func (t *Transport) init(allowZeroLengthConnIDs bool) error {
 	t.initOnce.Do(func() {
-		conn, err := udp.Wrap(t.Conn)
-		if err != nil {
-			t.initErr = err
-			return
+		var conn udp.Conn
+		if t.sockets != nil {
+			conn = t.sockets.all[0]
+		} else {
+			var err error
+			conn, err = udp.Wrap(t.Conn)
+			if err != nil {
+				t.initErr = err
+				return
+			}
 		}
 
 		t.logger = utils.DefaultLogger // TODO: make this configurable
@@ -426,6 +432,10 @@ func (t *Transport) init(allowZeroLengthConnIDs bool) error {
 
 		go func() {
 			defer close(t.listening)
+			if t.sockets != nil {
+				t.serveSockets()
+				return
+			}
 			t.listen(conn)
 
 			if t.createdConn {
@@ -458,7 +468,7 @@ func (t *Transport) runSendQueue() {
 	}
 }
 
-// Close stops listening for UDP datagrams on [Transport.Conn].
+// Close stops listening for UDP datagrams and releases all sockets owned by the transport.
 // It abruptly terminates all existing connections, without sending a CONNECTION_CLOSE
 // to the peers. It is the application's responsibility to cleanly terminate existing
 // connections prior to calling Close.
@@ -469,6 +479,14 @@ func (t *Transport) Close() error {
 	// avoid race condition if the transport is currently being initialized
 	t.init(false)
 
+	if t.sockets != nil {
+		t.sockets.stop(nil)
+		if t.initErr != nil {
+			return t.initErr
+		}
+		<-t.listening
+		return t.sockets.closeErr
+	}
 	t.close(nil)
 	if t.createdConn {
 		if err := t.Conn.Close(); err != nil {
@@ -551,7 +569,11 @@ func (t *Transport) listen(conn udp.Conn) {
 			if udp.IsRecvMsgSizeErr(err) {
 				continue
 			}
-			t.close(err)
+			if t.sockets != nil {
+				t.sockets.stop(err)
+			} else {
+				t.close(err)
+			}
 			return
 		}
 		t.handlePacket(receivedPacket{

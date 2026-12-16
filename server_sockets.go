@@ -1,0 +1,150 @@
+package quic
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"sync"
+	"sync/atomic"
+
+	"github.com/demiurgos-hub/quic-go/internal/protocol"
+	"github.com/demiurgos-hub/quic-go/internal/udp"
+)
+
+// NewServerTransport binds socketCount UDP sockets to addr and returns one transport.
+// Linux shares the port using SO_REUSEPORT. Other systems warn and use one socket.
+// Port zero selects a single ephemeral port for the whole group. If setup fails,
+// all sockets are released. Do not replace Conn or close individual sockets.
+// Call Transport.Close even if Listen or ListenEarly fails.
+func NewServerTransport(addr string, socketCount int) (*Transport, error) {
+	if socketCount < 1 {
+		return nil, errors.New("quic: socket count must be positive")
+	}
+	var lc net.ListenConfig
+	if socketCount > 1 {
+		socketCount = configureServerSockets(&lc, socketCount)
+	}
+	return bindServerSockets(addr, socketCount, func(addr string) (net.PacketConn, error) {
+		return lc.ListenPacket(context.Background(), "udp", addr)
+	})
+}
+
+func bindServerSockets(addr string, count int, bind func(string) (net.PacketConn, error)) (*Transport, error) {
+	g := &serverSockets{}
+	t := &Transport{sockets: g}
+	for i := range count {
+		pc, err := bind(addr)
+		if err != nil {
+			g.stop(err)
+			return nil, fmt.Errorf("quic: bind socket %d of %d: %w", i+1, count, err)
+		}
+		c, err := udp.Wrap(pc)
+		if err != nil {
+			pc.Close()
+			g.stop(err)
+			return nil, fmt.Errorf("quic: configure socket %d of %d: %w", i+1, count, err)
+		}
+		g.all = append(g.all, &serverSocket{Conn: c})
+		if i == 0 {
+			t.Conn = pc
+			addr = pc.LocalAddr().String()
+		} else if pc.LocalAddr().String() != addr {
+			err := fmt.Errorf("quic: socket %d bound to %s, expected %s", i+1, pc.LocalAddr(), addr)
+			g.stop(err)
+			return nil, err
+		}
+	}
+	g.writers = g.all
+	return t, nil
+}
+
+type serverSockets struct {
+	all, writers    []*serverSocket
+	next            int
+	once            sync.Once
+	cause, closeErr error
+}
+
+// Only the server admission loop assigns writers. The connection keeps its
+// writer when a validated path changes the peer address.
+func (g *serverSockets) assign() udp.Conn {
+	c := g.writers[g.next]
+	g.next = (g.next + 1) % len(g.writers)
+	c.assigned.Add(1)
+	return c
+}
+
+func (g *serverSockets) stop(cause error) {
+	g.once.Do(func() {
+		g.cause = cause
+		for _, c := range g.all {
+			if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				g.closeErr = errors.Join(g.closeErr, err)
+			}
+		}
+	})
+}
+
+func (t *Transport) serveSockets() {
+	var readers sync.WaitGroup
+	for _, c := range t.sockets.all {
+		readers.Go(func() { t.listen(c) })
+	}
+	// A fatal read closes every descriptor. Join the other readers before
+	// destroying the shared connection table and closing its tracer.
+	readers.Wait()
+	t.close(t.sockets.cause)
+}
+
+// ServerSocketStats holds cumulative per-socket UDP payload and assignment counts.
+// SentPackets counts segments of a successful segmented write individually.
+type ServerSocketStats struct {
+	AssignedConnections            uint64
+	ReceivedPackets, ReceivedBytes uint64
+	SentPackets, SentBytes         uint64
+}
+
+// ServerSocketStats returns one snapshot per socket in bind order for a
+// NewServerTransport. For a caller-provided connection it returns nil.
+func (t *Transport) ServerSocketStats() []ServerSocketStats {
+	if t.sockets == nil {
+		return nil
+	}
+	stats := make([]ServerSocketStats, len(t.sockets.all))
+	for i, c := range t.sockets.all {
+		stats[i] = ServerSocketStats{
+			AssignedConnections: c.assigned.Load(),
+			ReceivedPackets:     c.rxPackets.Load(), ReceivedBytes: c.rxBytes.Load(),
+			SentPackets: c.txPackets.Load(), SentBytes: c.txBytes.Load(),
+		}
+	}
+	return stats
+}
+
+type serverSocket struct {
+	udp.Conn
+	assigned, rxPackets, rxBytes, txPackets, txBytes atomic.Uint64
+}
+
+func (s *serverSocket) ReadPacket() (udp.Packet, error) {
+	p, err := s.Conn.ReadPacket()
+	if err == nil {
+		s.rxPackets.Add(1)
+		s.rxBytes.Add(uint64(len(p.Data)))
+	}
+	return p, err
+}
+
+func (s *serverSocket) WritePacket(b []byte, addr net.Addr, oob []byte, gsoSize uint16, ecn protocol.ECN) (int, error) {
+	n, err := s.Conn.WritePacket(b, addr, oob, gsoSize, ecn)
+	if err == nil {
+		packets := 1
+		if gsoSize > 0 {
+			packets = (n + int(gsoSize) - 1) / int(gsoSize)
+		}
+		s.txPackets.Add(uint64(packets))
+		s.txBytes.Add(uint64(n))
+	}
+	return n, err
+}

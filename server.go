@@ -833,10 +833,14 @@ func (s *baseServer) handleInitialImpl(p receivedPacket, hdr *wire.Header) error
 		return err
 	}
 	s.logger.Debugf("Changing connection ID to %s.", connID)
+	sendSocket := s.conn
+	if group := s.tr.sockets; group != nil {
+		sendSocket = group.assign()
+	}
 	conn = s.newConn(
 		ctx,
 		cancel,
-		newSendConn(s.conn, p.remoteAddr, p.info, s.logger),
+		newSendConn(sendSocket, p.remoteAddr, p.info, s.logger),
 		s.tr,
 		origDestConnID,
 		retrySrcConnID,
