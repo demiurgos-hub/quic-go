@@ -1,7 +1,6 @@
 package quic
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -13,7 +12,11 @@ import (
 )
 
 // NewServerTransport binds socketCount UDP sockets to addr and returns one transport.
-// Linux shares the port using SO_REUSEPORT. Other systems warn and use one socket.
+// On Linux the first socket claims the port before enabling SO_REUSEPORT for
+// the remaining sockets. A second NewServerTransport cannot join a live group.
+// Other programs running as the same user can still explicitly join the group
+// by enabling SO_REUSEPORT before binding.
+// Other systems warn and use one socket when asked for more than one.
 // Port zero selects a single ephemeral port for the whole group. If setup fails,
 // all sockets are released. Do not replace Conn or close individual sockets.
 // Call Transport.Close even if Listen or ListenEarly fails.
@@ -21,20 +24,23 @@ func NewServerTransport(addr string, socketCount int) (*Transport, error) {
 	if socketCount < 1 {
 		return nil, errors.New("quic: socket count must be positive")
 	}
-	var lc net.ListenConfig
 	if socketCount > 1 {
-		socketCount = configureServerSockets(&lc, socketCount)
+		return newSharedServerTransport(addr, socketCount)
 	}
-	return bindServerSockets(addr, socketCount, func(addr string) (net.PacketConn, error) {
-		return lc.ListenPacket(context.Background(), "udp", addr)
+	return newSingleSocketTransport(addr)
+}
+
+func newSingleSocketTransport(addr string) (*Transport, error) {
+	return bindServerSockets(addr, 1, func(_ int, addr string) (net.PacketConn, error) {
+		return net.ListenPacket("udp", addr)
 	})
 }
 
-func bindServerSockets(addr string, count int, bind func(string) (net.PacketConn, error)) (*Transport, error) {
+func bindServerSockets(addr string, count int, bind func(int, string) (net.PacketConn, error)) (*Transport, error) {
 	g := &serverSockets{}
 	t := &Transport{sockets: g}
 	for i := range count {
-		pc, err := bind(addr)
+		pc, err := bind(i, addr)
 		if err != nil {
 			g.stop(err)
 			return nil, fmt.Errorf("quic: bind socket %d of %d: %w", i+1, count, err)

@@ -1,10 +1,11 @@
 package quic
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
-	"errors"
 	"io"
+	"log"
 	"net"
 	"runtime"
 	"sync"
@@ -26,6 +27,26 @@ func socketTLS() (*tls.Config, *tls.Config) {
 	server.NextProtos = []string{"socket-test"}
 	now := time.Now()
 	return server, &tls.Config{ServerName: "localhost", RootCAs: testdata.GetRootCA(), NextProtos: server.NextProtos, Time: func() time.Time { return now }}
+}
+
+func TestServerSocketsFallback(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux supports multiple UDP sockets")
+	}
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
+	for _, count := range []int{1, 4} {
+		tr, err := NewServerTransport("127.0.0.1:0", count)
+		require.NoError(t, err)
+		require.Len(t, tr.ServerSocketStats(), 1)
+		require.NoError(t, tr.Close())
+		if count == 1 {
+			require.NotContains(t, logs.String(), "multi-socket")
+		} else {
+			require.Contains(t, logs.String(), "requested 4 UDP sockets, multi-socket servers require Linux, using 1 socket")
+		}
+	}
 }
 
 func TestServerSocketsLifecycle(t *testing.T) {
@@ -137,7 +158,7 @@ func TestServerSocketsMigration(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				addr := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 2), Port: 443}
 				router := &socketRouter{server: addr}
-				tr, err := bindServerSockets(addr.String(), 2, func(string) (net.PacketConn, error) { return simnet.NewSimConn(addr, router), nil })
+				tr, err := bindServerSockets(addr.String(), 2, func(int, string) (net.PacketConn, error) { return simnet.NewSimConn(addr, router), nil })
 				require.NoError(t, err)
 				defer tr.Close()
 				var rec events.Recorder
@@ -227,28 +248,4 @@ func TestServerSocketsMigration(t *testing.T) {
 			})
 		})
 	}
-}
-
-func TestServerSocketsRollback(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("requires SO_REUSEPORT")
-	}
-	var lc net.ListenConfig
-	configureServerSockets(&lc, 4)
-	failure := errors.New("third bind")
-	count := 0
-	var addr string
-	tr, err := bindServerSockets("127.0.0.1:0", 4, func(a string) (net.PacketConn, error) {
-		count++
-		if count == 3 {
-			addr = a
-			return nil, failure
-		}
-		return lc.ListenPacket(t.Context(), "udp", a)
-	})
-	require.Nil(t, tr)
-	require.ErrorIs(t, err, failure)
-	pc, err := net.ListenPacket("udp", addr)
-	require.NoError(t, err)
-	pc.Close()
 }

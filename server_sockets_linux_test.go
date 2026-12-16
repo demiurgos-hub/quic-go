@@ -1,14 +1,67 @@
+//go:build linux && !android
+
 package quic
 
 import (
 	"context"
+	"errors"
 	"io"
+	"net"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/demiurgos-hub/quic-go/testutils/rebind"
 	"github.com/stretchr/testify/require"
 )
+
+func requirePortInUse(t *testing.T, addr string, count int) {
+	t.Helper()
+	other, err := NewServerTransport(addr, count)
+	if other != nil {
+		other.Close()
+	}
+	require.ErrorIs(t, err, syscall.EADDRINUSE)
+	require.Nil(t, other)
+}
+
+func TestServerSocketsExclusivePort(t *testing.T) {
+	for _, host := range []string{"127.0.0.1", "", "::1"} {
+		t.Run(net.JoinHostPort(host, "0"), func(t *testing.T) {
+			owner, err := NewServerTransport(net.JoinHostPort(host, "0"), 2)
+			if host == "::1" && (errors.Is(err, syscall.EADDRNOTAVAIL) || errors.Is(err, syscall.EAFNOSUPPORT)) {
+				t.Skipf("IPv6 loopback unavailable: %v", err)
+			}
+			require.NoError(t, err)
+			defer owner.Close()
+			addr := owner.Conn.LocalAddr().String()
+			for _, count := range []int{1, 2, 4} {
+				requirePortInUse(t, addr, count)
+			}
+			require.NoError(t, owner.Close())
+			next, err := NewServerTransport(addr, 2)
+			require.NoError(t, err)
+			require.NoError(t, next.Close())
+		})
+	}
+}
+
+func TestServerSocketsRollback(t *testing.T) {
+	failure := errors.New("third bind")
+	var addr string
+	tr, err := bindServerSockets("127.0.0.1:0", 4, func(i int, a string) (net.PacketConn, error) {
+		if i == 2 {
+			addr = a
+			return nil, failure
+		}
+		return listenSharedUDP(i, a)
+	})
+	require.Nil(t, tr)
+	require.ErrorIs(t, err, failure)
+	pc, err := net.ListenPacket("udp", addr)
+	require.NoError(t, err)
+	pc.Close()
+}
 
 func TestServerSocketsLinuxRebind(t *testing.T) {
 	tr, err := NewServerTransport("127.0.0.1:0", 2)
@@ -47,6 +100,7 @@ func TestServerSocketsLinuxRebind(t *testing.T) {
 	before := tr.ServerSocketStats()
 	require.Greater(t, before[0].ReceivedPackets, start[0].ReceivedPackets)
 	require.Equal(t, start[1].ReceivedPackets, before[1].ReceivedPackets)
+	requirePortInUse(t, ln.Addr().String(), 2)
 	newAddr := relay.Switch()
 	for range 5 {
 		_, err = s.Write([]byte("b"))

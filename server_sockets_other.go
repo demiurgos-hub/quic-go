@@ -1,13 +1,10 @@
-//go:build !linux
+//go:build !linux || android
 
 package quic
 
-import (
-	"log"
-	"net"
-)
+import "log"
 
-func configureServerSockets(_ *net.ListenConfig, n int) int {
+func newSharedServerTransport(addr string, n int) (*Transport, error) {
 	log.Printf("quic: requested %d UDP sockets, multi-socket servers require Linux, using 1 socket", n)
-	return 1
+	return newSingleSocketTransport(addr)
 }
