@@ -710,7 +710,11 @@ func (p *packetPacker) composeNextPacket(
 			tooLarge := size > p.maxDatagramFrameSize
 			if !tooLarge && size <= maxPayloadSize-pl.length { // DATAGRAM frame fits
 				p.datagramQueue.Pop()
-				pl.frames = append(pl.frames, ackhandler.Frame{Frame: f})
+				frame := ackhandler.Frame{Frame: f}
+				if f.Pooled {
+					frame.Handler = datagramRecycler{}
+				}
+				pl.frames = append(pl.frames, frame)
 				pl.numDatagramFrames++
 				pl.length += size
 				lastDatagram = f
@@ -731,6 +735,7 @@ func (p *packetPacker) composeNextPacket(
 						Trigger:   "too_large",
 					})
 				}
+				releaseSendDatagram(f)
 			} else {
 				// The DATAGRAM frame will be sent in a later packet.
 				// It might not be the last frame in that packet, so it needs the length field.

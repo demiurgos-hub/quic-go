@@ -16,6 +16,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDatagramBufferOwnership(t *testing.T) {
+	queue := newDatagramQueue(func() {}, utils.DefaultLogger, nil)
+	var parser wire.FrameParser
+	for i := range 3 {
+		packet := []byte{2, byte(i), 42, 0}
+		frame, n, err := parser.ParseDatagramFrame(0x31, packet, 1)
+		require.NoError(t, err)
+		require.Equal(t, 3, n)
+		require.Equal(t, 2, cap(frame.Data))
+		queue.HandleDatagramFrame(frame)
+		sent := copySendDatagram(frame.Data)
+		require.True(t, sent.DataLenPresent)
+		require.NoError(t, queue.Add(sent))
+		clear(packet)
+	}
+	for i := range 3 {
+		want := []byte{byte(i), 42}
+		got, err := queue.Receive(context.Background())
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+		sent := queue.Peek()
+		queue.Pop()
+		require.Equal(t, want, sent.Data)
+		if i == 0 {
+			datagramRecycler{}.OnLost(sent)
+		} else {
+			datagramRecycler{}.OnAcked(sent)
+		}
+	}
+}
+
 func TestDatagramQueuePeekAndPop(t *testing.T) {
 	var queued []struct{}
 	queue := newDatagramQueue(func() { queued = append(queued, struct{}{}) }, utils.DefaultLogger, nil)

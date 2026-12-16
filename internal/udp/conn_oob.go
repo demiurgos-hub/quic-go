@@ -245,7 +245,16 @@ func (c *oobConn) WritePacket(b []byte, addr net.Addr, packetInfoOOB []byte, gso
 			}
 		}
 	}
-	n, _, err := c.WriteMsgUDP(b, oob, addr.(*net.UDPAddr))
+	// Preserve custom WriteMsgUDP implementations and the legacy validation
+	// of invalid addresses. Native sockets can avoid boxing a sockaddr.
+	remote := addr.(*net.UDPAddr)
+	if conn, ok := c.OOBCapablePacketConn.(*net.UDPConn); ok && remote != nil && uint(remote.Port) <= 65535 {
+		if ap := remote.AddrPort(); ap.IsValid() {
+			n, _, err := conn.WriteMsgUDPAddrPort(b, oob, ap)
+			return n, err
+		}
+	}
+	n, _, err := c.WriteMsgUDP(b, oob, remote)
 	return n, err
 }
 

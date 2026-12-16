@@ -16,13 +16,35 @@ const (
 	maxDatagramRcvQueueLen  = 256
 )
 
+var sendDatagramPool = sync.Pool{New: func() any { return &wire.DatagramFrame{Pooled: true} }}
+
+func copySendDatagram(p []byte) *wire.DatagramFrame {
+	f := sendDatagramPool.Get().(*wire.DatagramFrame)
+	f.DataLenPresent = true
+	f.Data = append(f.Data[:0], p...)
+	return f
+}
+
+func releaseSendDatagram(f *wire.DatagramFrame) {
+	if f.Pooled && cap(f.Data) <= 2048 {
+		sendDatagramPool.Put(f)
+	}
+}
+
+// Keep the bytes immutable through packet logging and ACK bookkeeping.
+// Either disposition retires the storage without scheduling retransmission.
+type datagramRecycler struct{}
+
+func (datagramRecycler) OnAcked(f wire.Frame) { releaseSendDatagram(f.(*wire.DatagramFrame)) }
+func (datagramRecycler) OnLost(f wire.Frame)  { releaseSendDatagram(f.(*wire.DatagramFrame)) }
+
 type datagramQueue struct {
 	sendMx    sync.Mutex
 	sendQueue ringbuffer.RingBuffer[*wire.DatagramFrame]
 	sent      chan struct{} // used to notify Add that a datagram was dequeued
 
 	rcvMx    sync.Mutex
-	rcvQueue [][]byte
+	rcvQueue ringbuffer.RingBuffer[[]byte]
 	rcvd     chan struct{} // used to notify Receive that a new datagram was received
 
 	closeErr error
@@ -108,8 +130,8 @@ func (h *datagramQueue) HandleDatagramFrame(f *wire.DatagramFrame) {
 	copy(data, f.Data)
 	var queued bool
 	h.rcvMx.Lock()
-	if len(h.rcvQueue) < maxDatagramRcvQueueLen {
-		h.rcvQueue = append(h.rcvQueue, data)
+	if h.rcvQueue.Len() < maxDatagramRcvQueueLen {
+		h.rcvQueue.PushBack(data)
 		queued = true
 		select {
 		case h.rcvd <- struct{}{}:
@@ -139,9 +161,8 @@ func (h *datagramQueue) Receive(ctx context.Context) ([]byte, error) {
 	}
 	for {
 		h.rcvMx.Lock()
-		if len(h.rcvQueue) > 0 {
-			data := h.rcvQueue[0]
-			h.rcvQueue = h.rcvQueue[1:]
+		if !h.rcvQueue.Empty() {
+			data := h.rcvQueue.PopFront()
 			h.rcvMx.Unlock()
 			return data, nil
 		}
