@@ -13,7 +13,7 @@ import (
 
 const (
 	maxDatagramSendQueueLen = 32
-	maxDatagramRcvQueueLen  = 128
+	maxDatagramRcvQueueLen  = 256
 )
 
 type datagramQueue struct {

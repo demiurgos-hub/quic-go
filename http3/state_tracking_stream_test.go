@@ -297,15 +297,19 @@ func TestDatagramReceiving(t *testing.T) {
 		t.Fatal("should have received a datagram")
 	}
 
-	// up to 32 datagrams can be queued
-	for i := range streamDatagramQueueLen + 1 {
-		str.enqueueDatagram([]byte{uint8(i)})
+	// A burst can arrive before the reader runs. Only the excess datagram is dropped.
+	const burstSize = 256
+	for i := range burstSize {
+		str.enqueueDatagram([]byte{byte(i)})
 	}
-	for i := range streamDatagramQueueLen {
+	str.enqueueDatagram([]byte("overflow"))
+	require.Len(t, str.queue, burstSize)
+	for i := range burstSize {
 		data, err := str.ReceiveDatagram(context.Background())
 		require.NoError(t, err)
-		require.Equal(t, []byte{uint8(i)}, data)
+		require.Equal(t, []byte{byte(i)}, data)
 	}
+	require.Empty(t, str.queue)
 
 	// Receive respects the context
 	ctx, cancel := context.WithCancel(context.Background())

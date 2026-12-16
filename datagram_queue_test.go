@@ -109,8 +109,9 @@ func TestDatagramQueueReceiveCanceledContext(t *testing.T) {
 func TestDatagramQueueReceiveOverflow(t *testing.T) {
 	qlogger := &events.Recorder{}
 	queue := newDatagramQueue(func() {}, utils.DefaultLogger, qlogger)
-	for range maxDatagramRcvQueueLen {
-		queue.HandleDatagramFrame(&wire.DatagramFrame{Data: []byte("queued")})
+	const burstSize = 256
+	for i := range burstSize {
+		queue.HandleDatagramFrame(&wire.DatagramFrame{Data: []byte{byte(i)}})
 	}
 	require.Empty(t, qlogger.Events())
 
@@ -124,10 +125,10 @@ func TestDatagramQueueReceiveOverflow(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	for range maxDatagramRcvQueueLen {
+	for i := range burstSize {
 		data, err := queue.Receive(ctx)
 		require.NoError(t, err)
-		require.Equal(t, []byte("queued"), data)
+		require.Equal(t, []byte{byte(i)}, data)
 	}
 	queue.HandleDatagramFrame(&wire.DatagramFrame{Data: []byte("next")})
 	data, err := queue.Receive(ctx)
