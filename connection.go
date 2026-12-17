@@ -150,7 +150,7 @@ type Conn struct {
 	config      *Config
 
 	conn      sendConn
-	sendQueue sender
+	sendQueue packetSender
 
 	// lazily initialzed: most connections never migrate
 	pathManager         *pathManager
@@ -520,7 +520,7 @@ var newClientConnection = func(
 func (c *Conn) preSetup(r *pathReceiver) {
 	c.largestRcvdAppData = protocol.InvalidPacketNumber
 	c.cryptoStreamManager = newCryptoStreamManager(c.perspective)
-	c.sendQueue = newSendQueue(c.conn)
+	c.sendQueue = c.newSender()
 	c.retransmissionQueue = newRetransmissionQueue()
 	c.frameParser = *wire.NewFrameParser(
 		c.config.EnableDatagrams,
@@ -568,6 +568,27 @@ func (c *Conn) preSetup(r *pathReceiver) {
 	c.connState.Version = c.version
 }
 
+func (c *Conn) newSender() packetSender {
+	if c.perspective == protocol.PerspectiveServer {
+		if sc, ok := c.conn.(*sconn); ok {
+			if socket, ok := sc.Conn.(*serverSocket); ok {
+				return socket.writer.newQueue(sc, c.destroyImpl)
+			}
+		}
+	}
+	return newSendQueue(c.conn)
+}
+
+func (c *Conn) startSender() {
+	if s, ok := c.sendQueue.(sender); ok {
+		go func() {
+			if err := s.Run(); err != nil {
+				c.destroyImpl(err)
+			}
+		}()
+	}
+}
+
 // run the connection main loop
 func (c *Conn) run() (err error) {
 	defer func() { c.ctxCancel(err) }()
@@ -583,11 +604,7 @@ func (c *Conn) run() (err error) {
 	if err := c.handleHandshakeEvents(monotime.Now()); err != nil {
 		return err
 	}
-	go func() {
-		if err := c.sendQueue.Run(); err != nil {
-			c.destroyImpl(err)
-		}
-	}()
+	c.startSender()
 
 	if c.perspective == protocol.PerspectiveClient {
 		c.scheduleSending() // so the ClientHello actually gets sent
@@ -935,12 +952,8 @@ func (c *Conn) switchToNewPath(tr *Transport, now monotime.Time) {
 		c.mtuDiscoverer.Start(now)
 	}
 	c.sendQueue.Close()
-	c.sendQueue = newSendQueue(c.conn)
-	go func() {
-		if err := c.sendQueue.Run(); err != nil {
-			c.destroyImpl(err)
-		}
-	}()
+	c.sendQueue = c.newSender()
+	c.startSender()
 }
 
 func (c *Conn) handleHandshakeComplete(now monotime.Time) error {

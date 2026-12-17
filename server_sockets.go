@@ -19,6 +19,7 @@ import (
 // Other systems warn and use one socket when asked for more than one.
 // Port zero selects a single ephemeral port for the whole group. If setup fails,
 // all sockets are released. Do not replace Conn or close individual sockets.
+// Accepted connections share one queued packet writer per assigned socket.
 // Call Transport.Close even if Listen or ListenEarly fails.
 func NewServerTransport(addr string, socketCount int) (*Transport, error) {
 	if socketCount < 1 {
@@ -51,7 +52,11 @@ func bindServerSockets(addr string, count int, bind func(int, string) (net.Packe
 			g.stop(err)
 			return nil, fmt.Errorf("quic: configure socket %d of %d: %w", i+1, count, err)
 		}
-		g.all = append(g.all, &serverSocket{Conn: c})
+		w := newSocketWriter()
+		if native, ok := pc.(*net.UDPConn); ok {
+			w.setWriteDeadline = native.SetWriteDeadline
+		}
+		g.all = append(g.all, &serverSocket{Conn: c, writer: w})
 		if i == 0 {
 			t.Conn = pc
 			addr = pc.LocalAddr().String()
@@ -93,7 +98,10 @@ func (g *serverSockets) stop(cause error) {
 }
 
 func (t *Transport) serveSockets() {
-	var readers sync.WaitGroup
+	var readers, writers sync.WaitGroup
+	for _, c := range t.sockets.writers {
+		writers.Go(c.writer.run)
+	}
 	for _, c := range t.sockets.all {
 		readers.Go(func() { t.listen(c) })
 	}
@@ -101,6 +109,12 @@ func (t *Transport) serveSockets() {
 	// destroying the shared connection table and closing its tracer.
 	readers.Wait()
 	t.close(t.sockets.cause)
+	// Socket close unblocks writes. Keep serving the queues until the
+	// connections have drained them, including on a fatal read.
+	for _, c := range t.sockets.writers {
+		c.writer.stop()
+	}
+	writers.Wait()
 }
 
 // ServerSocketStats holds cumulative per-socket UDP payload and assignment counts.
@@ -130,6 +144,7 @@ func (t *Transport) ServerSocketStats() []ServerSocketStats {
 
 type serverSocket struct {
 	udp.Conn
+	writer                                           *socketWriter
 	assigned, rxPackets, rxBytes, txPackets, txBytes atomic.Uint64
 }
 

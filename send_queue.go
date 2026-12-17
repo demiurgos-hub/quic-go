@@ -7,13 +7,18 @@ import (
 	"github.com/demiurgos-hub/quic-go/internal/udp"
 )
 
-type sender interface {
+type packetSender interface {
 	Send(p *udp.PacketBuffer, gsoSize uint16, ecn protocol.ECN)
 	SendProbe(*udp.PacketBuffer, net.Addr, udp.PacketInfo)
-	Run() error
 	WouldBlock() bool
 	Available() <-chan struct{}
 	Close()
+}
+
+// A dedicated sender runs on its connection's own goroutine.
+type sender interface {
+	packetSender
+	Run() error
 }
 
 type queueEntry struct {
