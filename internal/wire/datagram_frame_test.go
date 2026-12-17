@@ -12,7 +12,7 @@ import (
 func TestParseDatagramFrameWithLength(t *testing.T) {
 	data := encodeVarInt(0x6) // length
 	data = append(data, []byte("foobar")...)
-	frame, l, err := parseDatagramFrame(data, 0x30^0x1, protocol.Version1)
+	frame, l, err := readDatagramFrame(&DatagramFrame{}, data, 0x30^0x1)
 	require.NoError(t, err)
 	require.Equal(t, []byte("foobar"), frame.Data)
 	require.True(t, frame.DataLenPresent)
@@ -21,7 +21,7 @@ func TestParseDatagramFrameWithLength(t *testing.T) {
 
 func TestParseDatagramFrameWithoutLength(t *testing.T) {
 	data := []byte("Lorem ipsum dolor sit amet")
-	frame, l, err := parseDatagramFrame(data, 0x30, protocol.Version1)
+	frame, l, err := readDatagramFrame(&DatagramFrame{}, data, 0x30)
 	require.NoError(t, err)
 	require.Equal(t, []byte("Lorem ipsum dolor sit amet"), frame.Data)
 	require.False(t, frame.DataLenPresent)
@@ -31,7 +31,7 @@ func TestParseDatagramFrameWithoutLength(t *testing.T) {
 func TestParseDatagramFrameErrorsOnLengthLongerThanFrame(t *testing.T) {
 	data := encodeVarInt(0x6) // length
 	data = append(data, []byte("fooba")...)
-	_, _, err := parseDatagramFrame(data, 0x30^0x1, protocol.Version1)
+	_, _, err := readDatagramFrame(&DatagramFrame{}, data, 0x30^0x1)
 	require.ErrorIs(t, err, io.EOF)
 }
 
@@ -39,11 +39,11 @@ func TestParseDatagramFrameErrorsOnEOFs(t *testing.T) {
 	const typ = 0x30 ^ 0x1
 	data := encodeVarInt(6) // length
 	data = append(data, []byte("foobar")...)
-	_, l, err := parseDatagramFrame(data, typ, protocol.Version1)
+	_, l, err := readDatagramFrame(&DatagramFrame{}, data, typ)
 	require.NoError(t, err)
 	require.Equal(t, len(data), l)
 	for i := range data {
-		_, _, err = parseDatagramFrame(data[0:i], typ, protocol.Version1)
+		_, _, err = readDatagramFrame(&DatagramFrame{}, data[0:i], typ)
 		require.ErrorIs(t, err, io.EOF)
 	}
 }

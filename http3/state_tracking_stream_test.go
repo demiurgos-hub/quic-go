@@ -303,13 +303,13 @@ func TestDatagramReceiving(t *testing.T) {
 		str.enqueueDatagram([]byte{byte(i)})
 	}
 	str.enqueueDatagram([]byte("overflow"))
-	require.Len(t, str.queue, burstSize)
+	require.Equal(t, burstSize, str.queue.Len())
 	for i := range burstSize {
 		data, err := str.ReceiveDatagram(context.Background())
 		require.NoError(t, err)
 		require.Equal(t, []byte{byte(i)}, data)
 	}
-	require.Empty(t, str.queue)
+	require.True(t, str.queue.Empty())
 
 	// Receive respects the context
 	ctx, cancel := context.WithCancel(context.Background())

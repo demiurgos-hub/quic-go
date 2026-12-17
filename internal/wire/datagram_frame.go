@@ -16,12 +16,13 @@ var MaxDatagramSize protocol.ByteCount = 16383
 // A DatagramFrame is a DATAGRAM frame
 type DatagramFrame struct {
 	DataLenPresent bool
-	Data           []byte
+	// Pooled marks send buffers owned exclusively by the DATAGRAM send queue.
+	Pooled bool
+	Data   []byte
 }
 
-func parseDatagramFrame(b []byte, typ FrameType, _ protocol.Version) (*DatagramFrame, int, error) {
+func readDatagramFrame(f *DatagramFrame, b []byte, typ FrameType) (*DatagramFrame, int, error) {
 	startLen := len(b)
-	f := &DatagramFrame{}
 	f.DataLenPresent = uint64(typ)&0x1 > 0
 
 	var length uint64
@@ -39,8 +40,7 @@ func parseDatagramFrame(b []byte, typ FrameType, _ protocol.Version) (*DatagramF
 	} else {
 		length = uint64(len(b))
 	}
-	f.Data = make([]byte, length)
-	copy(f.Data, b)
+	f.Data = b[:length:length]
 	return f, startLen - len(b) + int(length), nil
 }
 

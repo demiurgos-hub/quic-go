@@ -339,10 +339,11 @@ func (c *rawConn) handleControlStream(str *quic.ReceiveStream) {
 }
 
 func (c *rawConn) sendDatagram(streamID quic.StreamID, b []byte) error {
-	// TODO: this creates a lot of garbage and an additional copy
-	data := make([]byte, 0, len(b)+8)
+	// SendDatagram copies synchronously. Keep the common encapsulation on
+	// the stack, letting append grow for larger path MTUs.
+	var scratch [1500]byte
 	quarterStreamID := uint64(streamID / 4)
-	data = quicvarint.Append(data, uint64(streamID/4))
+	data := quicvarint.Append(scratch[:0], quarterStreamID)
 	data = append(data, b...)
 	if c.qlogger != nil {
 		c.qlogger.RecordEvent(qlog.DatagramCreated{
