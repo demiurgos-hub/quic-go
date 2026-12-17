@@ -226,25 +226,7 @@ func (c *oobConn) ReadPacket() (Packet, error) {
 
 // WritePacket writes a new packet.
 func (c *oobConn) WritePacket(b []byte, addr net.Addr, packetInfoOOB []byte, gsoSize uint16, ecn protocol.ECN) (int, error) {
-	oob := packetInfoOOB
-	if gsoSize > 0 {
-		if !c.Capabilities().GSO {
-			panic("GSO disabled")
-		}
-		oob = appendUDPSegmentSizeMsg(oob, gsoSize)
-	}
-	if ecn != protocol.ECNUnsupported {
-		if !c.Capabilities().ECN {
-			panic("tried to send an ECN-marked packet although ECN is disabled")
-		}
-		if remoteUDPAddr, ok := addr.(*net.UDPAddr); ok {
-			if remoteUDPAddr.IP.To4() != nil {
-				oob = appendIPv4ECNMsg(oob, ecn)
-			} else {
-				oob = appendIPv6ECNMsg(oob, ecn)
-			}
-		}
-	}
+	oob := AppendPacketControl(packetInfoOOB, addr, gsoSize, ecn, c.cap)
 	// Preserve custom WriteMsgUDP implementations and the legacy validation
 	// of invalid addresses. Native sockets can avoid boxing a sockaddr.
 	remote := addr.(*net.UDPAddr)
@@ -256,6 +238,30 @@ func (c *oobConn) WritePacket(b []byte, addr net.Addr, packetInfoOOB []byte, gso
 	}
 	n, _, err := c.WriteMsgUDP(b, oob, remote)
 	return n, err
+}
+
+// AppendPacketControl appends the same segmentation and ECN controls for
+// individual UDP writes and for each message in a server socket batch.
+func AppendPacketControl(oob []byte, addr net.Addr, gsoSize uint16, ecn protocol.ECN, caps Capabilities) []byte {
+	if gsoSize > 0 {
+		if !caps.GSO {
+			panic("GSO disabled")
+		}
+		oob = appendUDPSegmentSizeMsg(oob, gsoSize)
+	}
+	if ecn != protocol.ECNUnsupported {
+		if !caps.ECN {
+			panic("tried to send an ECN-marked packet although ECN is disabled")
+		}
+		if remoteUDPAddr, ok := addr.(*net.UDPAddr); ok {
+			if remoteUDPAddr.IP.To4() != nil {
+				oob = appendIPv4ECNMsg(oob, ecn)
+			} else {
+				oob = appendIPv6ECNMsg(oob, ecn)
+			}
+		}
+	}
+	return oob
 }
 
 func (c *oobConn) Capabilities() Capabilities {

@@ -71,7 +71,10 @@ func newSendConn(c udp.Conn, remote net.Addr, info udp.PacketInfo, logger utils.
 }
 
 func (c *sconn) Write(p []byte, gsoSize uint16, ecn protocol.ECN) error {
-	ai := c.remoteAddrInfo.Load()
+	return c.write(p, c.remoteAddrInfo.Load(), gsoSize, ecn)
+}
+
+func (c *sconn) write(p []byte, ai *remoteAddrInfo, gsoSize uint16, ecn protocol.ECN) error {
 	err := c.writePacket(p, ai.addr, ai.oob, gsoSize, ecn)
 	if err != nil && gsoSize != 0 && udp.IsGSOError(err) {
 		// disable GSO for future calls

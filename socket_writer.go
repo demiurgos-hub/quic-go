@@ -13,6 +13,7 @@ import (
 // One consumer per server socket. mu covers the ready list and all its
 // connections' rings, but is never held while writing a packet.
 type socketWriter struct {
+	writeBatch func([]socketWrite) int // nil for single writes only
 	mu         sync.Mutex
 	ready      *sync.Cond
 	head, tail *socketQueue
@@ -151,23 +152,54 @@ func (w *socketWriter) checkWrite() {
 	close(done)
 }
 
+const maxSocketBatch = 16
+
+type socketWrite struct {
+	q *socketQueue
+	queueEntry
+	path *remoteAddrInfo // fixed when preparing a native batch, including retries
+}
+
+func (e *socketWrite) write() error {
+	if e.path != nil {
+		return e.q.conn.(*sconn).write(e.buf.Data, e.path, e.gsoSize, e.ecn)
+	}
+	return e.q.conn.Write(e.buf.Data, e.gsoSize, e.ecn)
+}
+
+func (w *socketWriter) take() socketWrite {
+	q := w.head
+	w.head = q.next
+	if w.head == nil {
+		w.tail = nil
+	}
+	q.next = nil
+	return socketWrite{q: q, queueEntry: q.pop()}
+}
+
 func (w *socketWriter) run() {
+	var batch [maxSocketBatch]socketWrite
+	var pending []socketWrite
+	var retry bool
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for {
-		for w.head == nil {
+		for len(pending) == 0 && w.head == nil {
 			if w.stopped {
 				return
 			}
 			w.ready.Wait()
 		}
-		q := w.head
-		w.head = q.next
-		if w.head == nil {
-			w.tail = nil
+		if len(pending) == 0 {
+			batch[0] = w.take()
+			pending = batch[:1]
+			// Only drain peers already ready. No waiting to fill a batch.
+			if w.writeBatch != nil {
+				for w.head != nil && len(pending) < len(batch) {
+					pending = append(pending, w.take())
+				}
+			}
 		}
-		q.next = nil
-		e := q.pop()
 		w.writing = true
 		w.sequence++
 		if !w.armed && w.setWriteDeadline != nil {
@@ -181,12 +213,25 @@ func (w *socketWriter) run() {
 		}
 		w.mu.Unlock()
 
-		err := q.conn.Write(e.buf.Data, e.gsoSize, e.ecn)
-		e.buf.Release()
-		// EMSGSIZE is handled by path MTU discovery and loss detection.
+		n := 1
+		var err error
+		if !retry && len(pending) > 1 && w.writeBatch != nil {
+			n = w.writeBatch(pending)
+			// Linux can hide the error after a successful prefix. Isolate
+			// the next entry with sendmsg, after clearing any stall deadline.
+			retry = n < len(pending)
+		} else {
+			retry = false
+			err = pending[0].write()
+		}
+		for i := range n {
+			pending[i].buf.Release()
+		}
+		// Only a single write can fail a connection. PMTU probes may
+		// legitimately exceed the path limit.
 		failed := err != nil && !udp.IsSendMsgSizeErr(err)
 		if failed {
-			q.onError(err)
+			pending[0].q.onError(err)
 		}
 
 		w.mu.Lock()
@@ -198,21 +243,29 @@ func (w *socketWriter) run() {
 			w.setWriteDeadline(time.Time{})
 			w.mu.Lock()
 		}
-		if failed {
-			q.closing = true
-			for q.count > 0 {
-				q.pop().buf.Release()
-			}
+		for i := range n {
+			pending[i].q.finish(failed)
+			pending[i] = socketWrite{}
 		}
-		// Rotate after one write. Recheck under the same lock as Send so
-		// arrivals during I/O cannot be lost or schedule a duplicate.
-		if q.count > 0 {
-			w.push(q)
-		} else {
-			q.scheduled = false
-			if q.closing {
-				close(q.done)
-			}
+		pending = pending[n:]
+	}
+}
+
+// Rotate under the same lock as Send. A peer stays scheduled while its
+// entry is in an unsent suffix, so it cannot be selected a second time.
+func (q *socketQueue) finish(failed bool) {
+	if failed {
+		q.closing = true
+		for q.count > 0 {
+			q.pop().buf.Release()
+		}
+	}
+	if q.count > 0 {
+		q.writer.push(q)
+	} else {
+		q.scheduled = false
+		if q.closing {
+			close(q.done)
 		}
 	}
 }

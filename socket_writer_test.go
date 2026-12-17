@@ -168,7 +168,22 @@ func TestSocketWriterErrorAndProbe(t *testing.T) {
 }
 
 func TestSocketWriterConcurrent(t *testing.T) {
+	t.Run("single", func(t *testing.T) { testSocketWriterConcurrent(t, false) })
+	t.Run("batch", func(t *testing.T) { testSocketWriterConcurrent(t, true) })
+}
+
+func testSocketWriterConcurrent(t *testing.T, batch bool) {
 	w := newSocketWriter()
+	if batch {
+		w.writeBatch = func(entries []socketWrite) int {
+			for i := range entries {
+				if err := entries[i].write(); err != nil {
+					t.Error(err)
+				}
+			}
+			return len(entries)
+		}
+	}
 	go w.run()
 	defer w.stop()
 	var wg sync.WaitGroup
